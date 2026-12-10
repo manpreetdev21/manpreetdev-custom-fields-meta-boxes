@@ -1671,6 +1671,16 @@ wpcmb_group(
 		wpcmb_is( 'draft' === get_post_status( $private ), 'a record set private is saved as inactive' );
 		wpcmb_is( isset( $types->records( true )[ $private ] ), 'and is still one of the records, for exports and the name checks' );
 
+		/* The notices after a bulk action name the record, once and many. */
+		$states   = new WPCMB\PostTypes\RecordStates( 'wpcmb_post_type', 'Post type', 'Post types' );
+		$one      = $states->bulk_messages( array(), array( 'trashed' => 1 ) )['wpcmb_post_type']['trashed'];
+		$many     = $states->bulk_messages( array(), array( 'untrashed' => 3 ) )['wpcmb_post_type']['untrashed'];
+		$messages = $states->updated_messages( array() )['wpcmb_post_type'];
+
+		wpcmb_is( '%s post type moved to the Trash.' === $one, 'one trashed record is named in the singular, got: ' . $one );
+		wpcmb_is( '%s post types restored from the Trash.' === $many, 'several restored records in the plural, got: ' . $many );
+		wpcmb_is( str_contains( $messages[6], 'It is now active' ) && str_contains( $messages[10], 'inactive' ), 'and publishing or saving a draft says whether the record is in use' );
+
 		$active = $make( 'Integration active ' . $suffix, 'ita_' . $suffix );
 
 		wp_trash_post( $active );
