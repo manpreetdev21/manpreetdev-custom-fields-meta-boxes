@@ -2055,6 +2055,17 @@ wpcmb_group(
 );
 
 wpcmb_group(
+	'the readme says it was tested on the WordPress these tests ran on',
+	static function (): void {
+		// The directory refuses an upload whose "Tested up to" is behind.
+		preg_match( '/^Tested up to:\s*([\d.]+)/m', (string) file_get_contents( WPCMB_DIR . 'readme.txt' ), $tested );
+		preg_match( '/^\d+\.\d+/', (string) get_bloginfo( 'version' ), $running );
+
+		wpcmb_is( version_compare( $tested[1] ?? '0', $running[0], '>=' ), 'readme.txt is tested up to ' . ( $tested[1] ?? 'nothing' ) . ', and this is WordPress ' . $running[0] );
+	}
+);
+
+wpcmb_group(
 	'a post type and a taxonomy join up from either side',
 	static function (): void {
 		$types = wpcmb()->container()->get( WPCMB\PostTypes\CustomPostTypes::class );

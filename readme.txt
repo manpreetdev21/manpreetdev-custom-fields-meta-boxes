@@ -2,7 +2,7 @@
 Contributors: manpreetdev21
 Tags: custom fields, meta box, repeater, options page, custom post type
 Requires at least: 6.8
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
 Stable tag: 1.17.14
 License: GPL-2.0-or-later
