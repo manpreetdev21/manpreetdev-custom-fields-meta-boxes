@@ -413,9 +413,21 @@ final class FieldGroupEditor extends Module {
 			? wpcmb_clean_input( wp_unslash( $_POST['wpcmb'] ) ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Cleaned on receipt by wpcmb_clean_input() (includes/API/functions.php), then sanitized against this record's own schema by sanitize() below, its trust boundary. A text sanitizer cannot be used here: it would strip markup and percent-encoded icon data that the schema allows.
 			: array();
 
-		$raw['title']    = $post instanceof \WP_Post ? $post->post_title : '';
-		$raw['fields']   = $this->decode_json_field( 'wpcmb_fields_json' );
-		$raw['location'] = $this->decode_json_field( 'wpcmb_location_json' );
+		$raw['title'] = $post instanceof \WP_Post ? $post->post_title : '';
+
+		// Both lists travel as JSON, and are sanitized as they are decoded: by
+		// the field schema and by the location rules. Text-sanitizing the JSON
+		// itself would corrupt it. Anything that is not a list becomes one
+		// with nothing in it.
+		// phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- See above.
+		$raw['fields'] = FieldGroup::sanitize_fields(
+			wpcmb_clean_input( isset( $_POST['wpcmb_fields_json'] ) && is_string( $_POST['wpcmb_fields_json'] ) ? json_decode( wp_unslash( $_POST['wpcmb_fields_json'] ), true, 32 ) : array() )
+		);
+
+		$raw['location'] = FieldGroup::sanitize_location(
+			wpcmb_clean_input( isset( $_POST['wpcmb_location_json'] ) && is_string( $_POST['wpcmb_location_json'] ) ? json_decode( wp_unslash( $_POST['wpcmb_location_json'] ), true, 32 ) : array() )
+		);
+		// phpcs:enable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 
 		$config = FieldGroup::sanitize( $raw );
 
@@ -440,30 +452,6 @@ final class FieldGroupEditor extends Module {
 		 * @param array<string, mixed> $config  Stored configuration.
 		 */
 		do_action( 'wpcmb/field_group/saved', $post_id, $config );
-	}
-
-	/**
-	 * Decode one of the JSON-carrying editor controls.
-	 *
-	 * Returns an empty array for anything that is not a JSON array, which
-	 * FieldGroup::sanitize() then treats as "no fields" or "no rules".
-	 *
-	 * @param string $key Request key.
-	 *
-	 * @return array<int, mixed>
-	 */
-	private function decode_json_field( string $key ): array {
-		// phpcs:disable WordPress.Security.NonceVerification.Missing -- save() verified the nonce before calling this.
-		if ( ! isset( $_POST[ $key ] ) || ! is_string( $_POST[ $key ] ) ) {
-			return array();
-		}
-
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A JSON document: decoded, cleaned by wpcmb_clean_input() (includes/API/functions.php), then sanitized value by value. Text-sanitizing the raw JSON would corrupt it.
-		$decoded = json_decode( wp_unslash( $_POST[ $key ] ), true, 32 );
-		// phpcs:enable WordPress.Security.NonceVerification.Missing
-
-		// Decoding is not cleaning: what comes out is whatever went in.
-		return is_array( $decoded ) ? (array) wpcmb_clean_input( $decoded ) : array();
 	}
 
 	/**

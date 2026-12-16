@@ -121,7 +121,7 @@ abstract class FieldType {
 	 * Called for every value on its way to storage, wherever it came from, so
 	 * a limit holds for a form, the REST API and code alike.
 	 *
-	 * @param mixed                $value Submitted value.
+	 * @param mixed                $value Submitted value, already cleaned by this type's sanitize().
 	 * @param array<string, mixed> $field Field definition.
 	 *
 	 * @return string Error message, or an empty string when acceptable.

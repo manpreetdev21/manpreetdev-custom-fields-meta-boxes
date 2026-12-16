@@ -10,14 +10,11 @@ declare( strict_types=1 );
 namespace WPCMB\Frontend;
 
 use WPCMB\Abstracts\Module;
-use WPCMB\Fields\Conditional;
-use WPCMB\Fields\Context;
 use WPCMB\Fields\FieldGroup;
 use WPCMB\Fields\ObjectRef;
 use WPCMB\Fields\Renderer;
 use WPCMB\Fields\Repository;
-use WPCMB\Fields\Resolver;
-use WPCMB\Fields\Validator;
+use WPCMB\Fields\Submitted;
 use WPCMB\Fields\Values;
 use WPCMB\PostTypes\SubmissionPostType;
 
@@ -269,22 +266,8 @@ final class Submission extends Module {
 			return $this->failure( $group_key, __( 'You do not have permission to edit this.', 'manpreetdev-custom-fields-meta-boxes' ) );
 		}
 
-		$submitted = $this->submitted_values();
-		$fields    = $this->fields( $group );
-		$present   = array_intersect_key( $submitted, $fields );
-
-		// A field hidden by conditional logic was never on the form, so a
-		// value posted for it was added to the request. On a public form that
-		// is a visitor writing to a field the site never offered them.
-		$present = Conditional::visible_values( $fields, $present );
-
-		// Validate what was typed, before sanitizing discards anything it
-		// cannot make safe. Same order as the admin save path, for the same
-		// reason: otherwise a bad value vanishes with no explanation.
-		$errors = $this->container->get( Validator::class )->validate(
-			array_intersect_key( $fields, $present ),
-			$present
-		);
+		$submitted = $this->submitted_values( $group );
+		$errors    = $submitted->errors;
 
 		$title = $this->submitted_title();
 
@@ -308,13 +291,11 @@ final class Submission extends Module {
 			return $this->failure( $group_key, __( 'That could not be saved. Please try again.', 'manpreetdev-custom-fields-meta-boxes' ) );
 		}
 
-		$renderer = $this->container->get( Renderer::class );
-		$values   = $this->container->get( Values::class );
-		$stored   = array();
+		$values = $this->container->get( Values::class );
+		$stored = $submitted->values;
 
-		foreach ( $present as $name => $value ) {
-			$stored[ $name ] = $renderer->sanitize( $value, $fields[ $name ] );
-			$values->update( $name, $stored[ $name ], $ref );
+		foreach ( $stored as $name => $value ) {
+			$values->update( $name, $value, $ref );
 		}
 
 		$this->notify( $config, $group, $ref, $stored );
@@ -510,18 +491,21 @@ final class Submission extends Module {
 	}
 
 	/**
-	 * The submitted field values.
+	 * The submitted field values, sanitized, with anything wrong with them.
 	 *
-	 * @return array<string, mixed>
+	 * Only the group's own fields are kept, and never one conditional logic
+	 * had hidden: on a public form that would be a visitor writing to a field
+	 * the site never offered them.
+	 *
+	 * @param FieldGroup $group Field group the form is for.
 	 */
-	private function submitted_values(): array {
-		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Called from process() after the nonce check. Cleaned on receipt by wpcmb_clean_input() (includes/API/functions.php), then each value is sanitized by its own field type before any hook sees it or it is stored. A text sanitizer cannot be used here: rich text, HTML and code fields hold markup on purpose.
-		$values = isset( $_POST[ Renderer::INPUT_PREFIX ] ) && is_array( $_POST[ Renderer::INPUT_PREFIX ] )
-			? wpcmb_clean_input( wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) )
-			: array();
-		// phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-
-		return is_array( $values ) ? $values : array();
+	private function submitted_values( FieldGroup $group ): Submitted {
+		return Submitted::sanitize(
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Called from process() after the nonce check. Sanitized by this call: each value by its own field type, and nothing else is returned. One text sanitizer cannot be used: rich text, HTML and code fields hold markup on purpose.
+			isset( $_POST[ Renderer::INPUT_PREFIX ] ) ? wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) : array(),
+			$this->fields( $group ),
+			$this->container
+		);
 	}
 
 	/**

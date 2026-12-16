@@ -2,7 +2,7 @@
 
 Field groups, meta boxes and a developer-friendly field API for WordPress.
 
-- **Version:** 1.17.13
+- **Version:** 1.17.14
 - **Author:** Manpreet Singh
 - **Requires PHP:** 8.1
 - **Requires WordPress:** 6.8
@@ -371,7 +371,8 @@ public function on_load( mixed $value, array $field, mixed $ref ): mixed;
 The media field's file limits use the first; the taxonomy field's term
 assignment uses the other two. A registered third-party type gets all three,
 because they are reached through `wpcmb/validate` and the value pipeline
-rather than from any one caller.
+rather than from any one caller. `validate()` is given the value after the
+type's own `sanitize()`, never the request.
 
 ## Repeater
 
@@ -705,6 +706,8 @@ Two routes remain, for the things core cannot know about:
 
 `Fields\Permissions` is the single answer to "who may read or write these values", used by the edit screens, the front-end forms and REST alike. **Values inherit the permissions of the object they belong to** — a field on a post is readable by whoever may read that post and writable by whoever may edit it. The plugin never invents a looser rule.
 
+Anonymous reads are limited to what visitors can already see: a published post of a viewable post type with no password, a term of a public taxonomy, an approved comment on such a post. A password-protected post, or a published post whose type is not viewable, needs `edit_post`. A group with **Show in REST API** off is absent from `/values` as well as from core's endpoints.
+
 ### Schema
 
 Schemas are **derived from field definitions**, not hand-written, so adding a sub field to a repeater updates the endpoint's contract with it. `OPTIONS` on any route returns the full description — that is the documentation, and unlike a hand-maintained route list it cannot go stale.
@@ -787,7 +790,7 @@ wp wpcmb get byline 12 [--raw]
 wp wpcmb update byline 12 "Manpreet Singh"
 wp wpcmb update rows 12 '[{"title":"One"},{"title":"Two"}]'
 wp wpcmb delete byline 12
-wp wpcmb export [<key>...] [--only=<sections>] [--file=site.json]
+wp wpcmb export [<key>...] [--only=<sections>] > site.json
 wp wpcmb import site.json [--activate]
 ```
 

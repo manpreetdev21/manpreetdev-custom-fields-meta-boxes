@@ -51,6 +51,10 @@ final class Registry extends Module {
 	 */
 	public function boot(): void {
 		add_filter( 'wpcmb/value/load', array( $this, 'format_value' ), 10, 4 );
+
+		// Cleaned before any other callback can run, and again at the normal
+		// priority, so what an earlier callback returned is cleaned as well.
+		add_filter( 'wpcmb/value/save', array( $this, 'clean_value' ), PHP_INT_MIN, 4 );
 		add_filter( 'wpcmb/value/save', array( $this, 'sanitize_value' ), 10, 4 );
 		add_filter( 'wpcmb/admin/field_types', array( $this, 'editor_labels' ) );
 	}
@@ -58,9 +62,8 @@ final class Registry extends Module {
 	/**
 	 * Let a field type reject a value the generic checks allowed.
 	 *
-	 * The Validator asks the type directly now, on the value as typed, and
-	 * hands the public `wpcmb/validate` hooks only the sanitized value. Kept
-	 * for code that called it.
+	 * The Validator asks the type directly now. Kept for code that called it,
+	 * and like the Validator it gives the type a sanitized value.
 	 *
 	 * @param string               $error Error so far, empty when valid.
 	 * @param mixed                $value Submitted value.
@@ -75,7 +78,9 @@ final class Registry extends Module {
 			return $error;
 		}
 
-		return $this->get( (string) ( $field['type'] ?? '' ) )->validate( $value, $field );
+		$handler = $this->get( (string) ( $field['type'] ?? '' ) );
+
+		return $handler->validate( $handler->sanitize( $value, $field ), $field );
 	}
 
 	/**
@@ -253,6 +258,22 @@ final class Registry extends Module {
 		// on_load first: it decides *what* the value is, format() decides what
 		// shape it is handed over in.
 		return $handler->format( $handler->on_load( $value, $field, $ref ), $field );
+	}
+
+	/**
+	 * Clean a value before any other `wpcmb/value/save` callback sees it.
+	 *
+	 * @param mixed                     $value Submitted value.
+	 * @param string                    $name  Field name.
+	 * @param ObjectRef                 $ref   Object reference.
+	 * @param array<string, mixed>|null $field Field definition.
+	 *
+	 * @return mixed
+	 */
+	public function clean_value( $value, $name = '', $ref = null, $field = null ) {
+		return is_array( $field ) && ! empty( $field['type'] )
+			? $this->get( (string) $field['type'] )->sanitize( $value, $field )
+			: $value;
 	}
 
 	/**

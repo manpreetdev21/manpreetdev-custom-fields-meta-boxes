@@ -133,6 +133,10 @@ final class Controller extends Module {
 	/**
 	 * Whether the request may read the referenced object's values.
 	 *
+	 * Public only where the object is: a published, viewable post with no
+	 * password, a term of a public taxonomy, an approved comment on such a
+	 * post. Anything else needs a capability; see Permissions.
+	 *
 	 * @param \WP_REST_Request $request Request.
 	 *
 	 * @return true|\WP_Error
@@ -300,15 +304,32 @@ final class Controller extends Module {
 	 * must be the same set. Returning a tab in a read would advertise a
 	 * property that can never be written back.
 	 *
+	 * A group with "Show in REST API" off is kept out here as it is out of
+	 * core's endpoints. A name is judged by the first group that declares it,
+	 * the one whose definition is used everywhere else.
+	 *
 	 * @param ObjectRef $ref Object reference.
 	 *
 	 * @return array<string, array<string, mixed>>
 	 */
 	private function fields( ObjectRef $ref ): array {
 		$renderer = $this->container->get( Renderer::class );
+		$resolver = $this->container->get( Resolver::class );
+		$context  = new Context( $ref );
+		$hidden   = array();
+		$seen     = array();
+
+		foreach ( $resolver->groups( $context ) as $group ) {
+			$names = array_diff( array_column( $group->fields, 'name' ), $seen );
+			$seen  = array_merge( $seen, $names );
+
+			if ( empty( $group->settings['show_in_rest'] ) ) {
+				$hidden = array_merge( $hidden, $names );
+			}
+		}
 
 		return array_filter(
-			$this->container->get( Resolver::class )->fields( new Context( $ref ) ),
+			array_diff_key( $resolver->fields( $context ), array_flip( $hidden ) ),
 			static fn( array $field ): bool => $renderer->stores_value( $field ) && Schema::is_exposable( $field )
 		);
 	}

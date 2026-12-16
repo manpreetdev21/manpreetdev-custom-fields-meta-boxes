@@ -10,7 +10,6 @@ declare( strict_types=1 );
 namespace WPCMB\Admin;
 
 use WPCMB\Abstracts\Module;
-use WPCMB\Fields\Conditional;
 use WPCMB\Fields\Context;
 use WPCMB\Fields\FieldGroup;
 use WPCMB\Fields\Locations;
@@ -19,6 +18,7 @@ use WPCMB\Fields\Renderer;
 use WPCMB\Fields\Repository;
 use WPCMB\Fields\Resolver;
 use WPCMB\Fields\Validator;
+use WPCMB\Fields\Submitted;
 use WPCMB\Fields\Values;
 use WPCMB\PostTypes\FieldGroupPostType;
 
@@ -581,55 +581,27 @@ final class MetaBoxes extends Module {
 			return;
 		}
 
-		// phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Cleaned on receipt by wpcmb_clean_input() (includes/API/functions.php), then each value is sanitized by its own field type before any hook sees it or it is stored. A text sanitizer cannot be used here: rich text, HTML and code fields hold markup on purpose.
-		$submitted = isset( $_POST[ Renderer::INPUT_PREFIX ] ) && is_array( $_POST[ Renderer::INPUT_PREFIX ] )
-			? wpcmb_clean_input( wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) )
-			: array();
-		// phpcs:enable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-
-		$renderer = $this->container->get( Renderer::class );
-		$values   = $this->container->get( Values::class );
-		$fields   = $this->form_fields( $ref, $form );
-		$present  = array();
-
-		foreach ( $fields as $name => $field ) {
-			if ( ! $renderer->stores_value( $field ) ) {
-				continue;
-			}
-
-			// A field absent from the submission was not on the form. Writing
-			// an empty value for it would wipe data the user never saw — the
-			// quick-edit and REST paths post partial submissions.
-			if ( ! array_key_exists( $name, $submitted ) ) {
-				continue;
-			}
-
-			$present[ $name ] = $submitted[ $name ];
-		}
-
-		// A field hidden by conditional logic was not on the form, so a value
-		// posted for it was added to the request rather than typed into it.
-		$present = Conditional::visible_values( $fields, $present );
-
-		// Validate what was actually typed, before sanitizing. A sanitizer
-		// discards what it cannot make safe, so validating afterwards would
-		// see a malformed email as an empty optional field and report
-		// nothing — the user would lose the value with no explanation.
-		$errors = $this->container->get( Validator::class )->validate(
-			array_intersect_key( $fields, $present ),
-			$present
+		// A field absent from the submission was not on the form, and is left
+		// out of what comes back. Writing an empty value for it would wipe
+		// data the user never saw — the quick-edit and REST paths post
+		// partial submissions.
+		$submitted = Submitted::sanitize(
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized by this call: each value by its own field type, and nothing else is returned. One text sanitizer cannot be used: rich text, HTML and code fields hold markup on purpose.
+			isset( $_POST[ Renderer::INPUT_PREFIX ] ) ? wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) : array(),
+			$this->form_fields( $ref, $form ),
+			$this->container
 		);
 
-		$clean = array();
+		$values = $this->container->get( Values::class );
+		$clean  = $submitted->values;
+		$errors = $submitted->errors;
 
-		foreach ( $present as $name => $value ) {
-			$clean[ $name ] = $renderer->sanitize( $value, $fields[ $name ] );
-
+		foreach ( $clean as $name => $value ) {
 			// update() runs the type's sanitizer again through the value
 			// pipeline. That is intentional and safe: sanitizers are required
 			// to be idempotent, so every write is clean whether it came from
 			// this form, the REST API or a call in a theme.
-			$values->update( $name, $clean[ $name ], $ref );
+			$values->update( $name, $value, $ref );
 		}
 
 		if ( ! $this->guarded ) {
@@ -879,26 +851,13 @@ final class MetaBoxes extends Module {
 	 * @return array<string, string>
 	 */
 	private function submitted_errors( ObjectRef $ref ): array {
-		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- is_field_submission() verified the nonce. Cleaned on receipt by wpcmb_clean_input() (includes/API/functions.php), then each value is sanitized by its own field type before any hook sees it or it is stored. A text sanitizer cannot be used here: rich text, HTML and code fields hold markup on purpose.
-		$submitted = isset( $_POST[ Renderer::INPUT_PREFIX ] ) && is_array( $_POST[ Renderer::INPUT_PREFIX ] )
-			? wpcmb_clean_input( wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) )
-			: array();
-		// phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-
-		$renderer = $this->container->get( Renderer::class );
-		$fields   = array();
-		$values   = array();
-
-		foreach ( $this->form_fields( $ref ) as $name => $field ) {
-			if ( ! $renderer->stores_value( $field ) ) {
-				continue;
-			}
-
-			$fields[ $name ] = $field;
-			$values[ $name ] = $submitted[ $name ] ?? null;
-		}
-
-		return $this->container->get( Validator::class )->validate( $fields, $values );
+		return Submitted::sanitize(
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- is_field_submission() verified the nonce. Sanitized by this call: each value by its own field type, and nothing else is returned. One text sanitizer cannot be used: rich text, HTML and code fields hold markup on purpose.
+			isset( $_POST[ Renderer::INPUT_PREFIX ] ) ? wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) : array(),
+			$this->form_fields( $ref ),
+			$this->container,
+			true
+		)->errors;
 	}
 
 	/**

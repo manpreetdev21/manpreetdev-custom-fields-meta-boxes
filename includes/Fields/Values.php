@@ -133,7 +133,8 @@ final class Values {
 		/**
 		 * Filters a field value before it is stored.
 		 *
-		 * Field types hook this to cast and sanitize input for their type.
+		 * The field's type has already sanitized the value before any other
+		 * callback runs, and does so again at priority 10.
 		 *
 		 * @since 1.0.0
 		 *

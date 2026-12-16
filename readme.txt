@@ -4,7 +4,7 @@ Tags: custom fields, meta box, repeater, options page, custom post type
 Requires at least: 6.8
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.17.13
+Stable tag: 1.17.14
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -96,6 +96,12 @@ Yes. Every string is translatable under the `manpreetdev-custom-fields-meta-boxe
 
 == Changelog ==
 
+= 1.17.14 =
+* Security: field values of password-protected posts, and of published posts whose post type is not public, could be read through this plugin's REST route by anyone with the post ID. Both now need permission to edit the post, and comments follow the post they are on.
+* A field group with "Show in REST API" off is now also left out of the plugin's own REST route.
+* Submitted values are sanitized by their field type as they are read from the request. Registered field types' own rules and every save filter receive only sanitized values.
+* `wp wpcmb export` writes to standard output only. The `--file` option is removed; use `wp wpcmb export > site.json`.
+
 = 1.17.13 =
 * Fixed: post type and taxonomy names beginning with wp_, or reserved by WordPress, were registered despite the warning. A post type that is not public is now kept out of search.
 * Fixed: when two records claim one name, the oldest keeps it everywhere: registration, the editor's warning and the list. A newer options page with the same slug can no longer change who may open it.
@@ -113,12 +119,6 @@ Yes. Every string is translatable under the `manpreetdev-custom-fields-meta-boxe
 * Submitted values are cleaned the moment they are received, and validation hooks are given only sanitized values.
 * A logged-out visitor submitting a front-end form no longer writes to the database. The result comes back in a signed, short-lived link instead.
 * The signed form state now passes WordPress's text sanitizer unchanged.
-
-= 1.17.10 =
-* Fixed: values were lost when a save changed what a location rule looks at, such as publishing a group meant for drafts.
-* Fixed: opening and saving a field group could rewrite a location rule naming something the site no longer offers.
-* Fixed: User Form rules now save on Edit User and work on Add User. The Register User and Block options, which never worked, are removed.
-* Fixed: page, format and category rules no longer match content they do not apply to.
 
 = Earlier versions =
 The full history of every release is in `changelog.txt`, included with the plugin.

@@ -3,6 +3,15 @@
 Every release, newest first. readme.txt carries only the latest few, because the
 plugin directory shows at most 5,000 characters of a changelog.
 
+= 1.17.14 =
+* Security: `/wpcmb/v1/values/post/{id}` treated every published post as public. Field values of a password-protected post, and of a published post whose post type visitors cannot view — stored form submissions included, where a field group applied to them — could be read by anyone who had the ID. Both now need permission to edit the post. An approved comment's values are readable only where its post's are. The shortcode, Elementor tag and Bricks tag follow the same rule, except that a template may still print the fields of the very post it is rendering, whatever its post type.
+* A field group with "Show in REST API" off was kept out of WordPress's own endpoints but still answered on this plugin's `/values` route. It is now left out of both, for reading and writing.
+* Submitted field values are sanitized by their own field type as they are read from the request, in one place, on every screen that saves them: posts, terms, users, comments, menus, menu items, options pages and front-end forms. Only sanitized values come out.
+* A registered field type's `validate()` is now given the value after its own `sanitize()`, not as typed. The built-in checks still judge what was typed, so a malformed email, URL or number is reported rather than silently emptied.
+* `wpcmb/value/save` callbacks at any priority receive a sanitized value. Menu and menu item values used to reach callbacks that ran before priority 10 unsanitized.
+* JSON sent by the block editor, the CSV export and the field group editor is sanitized in the same step that decodes it.
+* `wp wpcmb export` writes to standard output only, and the `--file` option is removed: the plugin no longer writes to a path it is given. Use `wp wpcmb export > site.json`.
+
 = 1.17.13 =
 * Fixed: a post type or taxonomy named with a wp_ prefix, or a reserved name WordPress had not registered, was registered anyway, after the editor warned it would not be.
 * Fixed: a post type that was not public still appeared in front-end search results, with its titles and links. Non-public post types are now always excluded from search.

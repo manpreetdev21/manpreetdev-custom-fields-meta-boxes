@@ -14,6 +14,7 @@ use WPCMB\Fields\Context;
 use WPCMB\Fields\ObjectRef;
 use WPCMB\Fields\Renderer;
 use WPCMB\Fields\Resolver;
+use WPCMB\Fields\Submitted;
 use WPCMB\Fields\Values;
 
 defined( 'ABSPATH' ) || exit;
@@ -133,30 +134,19 @@ final class NavMenuFields extends Module {
 			return;
 		}
 
-		$all = array();
-
-		if ( isset( $_POST[ Renderer::INPUT_PREFIX ] ) && is_array( $_POST[ Renderer::INPUT_PREFIX ] ) ) {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Cleaned on receipt by wpcmb_clean_input() (includes/API/functions.php), then each value is sanitized by its own field type before any hook sees it or it is stored. A text sanitizer cannot be used here: rich text, HTML and code fields hold markup on purpose.
-			$all = wpcmb_clean_input( wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) );
-		}
-
-		if ( ! isset( $all[ $item_id ] ) || ! is_array( $all[ $item_id ] ) ) {
+		if ( ! isset( $_POST[ Renderer::INPUT_PREFIX ][ $item_id ] ) || ! is_array( $_POST[ Renderer::INPUT_PREFIX ][ $item_id ] ) ) {
 			return;
 		}
 
-		$submitted = $all[ $item_id ];
+		$ref    = new ObjectRef( ObjectRef::POST, $item_id );
+		$fields = $this->container->get( Resolver::class )->fields( new Context( $ref ) );
+		$values = $this->container->get( Values::class );
 
-		$ref      = new ObjectRef( ObjectRef::POST, $item_id );
-		$renderer = $this->container->get( Renderer::class );
-		$values   = $this->container->get( Values::class );
-		$fields   = $this->container->get( Resolver::class )->fields( new Context( $ref ) );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized by this call: each value by its own field type, and nothing else is returned. One text sanitizer cannot be used: rich text, HTML and code fields hold markup on purpose.
+		$submitted = Submitted::sanitize( wp_unslash( $_POST[ Renderer::INPUT_PREFIX ][ $item_id ] ), $fields, $this->container );
 
-		foreach ( $fields as $name => $field ) {
-			if ( ! $renderer->stores_value( $field ) || ! array_key_exists( $name, $submitted ) ) {
-				continue;
-			}
-
-			$values->update( $name, $submitted[ $name ], $ref );
+		foreach ( $submitted->values as $name => $value ) {
+			$values->update( $name, $value, $ref );
 		}
 	}
 }

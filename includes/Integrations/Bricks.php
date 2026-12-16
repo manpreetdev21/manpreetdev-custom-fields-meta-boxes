@@ -143,7 +143,7 @@ final class Bricks extends Module {
 		$id  = is_object( $post ) && isset( $post->ID ) ? (int) $post->ID : null;
 		$ref = ObjectRef::from( $id );
 
-		if ( ! Permissions::can_read( $ref ) ) {
+		if ( ! Permissions::can_read( $ref, true ) ) {
 			return '';
 		}
 

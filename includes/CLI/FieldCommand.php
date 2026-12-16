@@ -221,7 +221,10 @@ final class FieldCommand {
 	}
 
 	/**
-	 * Export this site's field configuration as JSON.
+	 * Export this site's field configuration as JSON, to standard output.
+	 *
+	 * The plugin writes no file here. Redirect the output to keep it, which
+	 * leaves where it goes, and who may read it, to the shell.
 	 *
 	 * ## OPTIONS
 	 *
@@ -232,13 +235,10 @@ final class FieldCommand {
 	 * : Comma separated sections to include. Any of field_groups, post_types,
 	 * taxonomies, blocks, forms, options_pages. Everything by default.
 	 *
-	 * [--file=<path>]
-	 * : Write to a file instead of standard output.
-	 *
 	 * ## EXAMPLES
 	 *
 	 *     wp wpcmb export > site.json
-	 *     wp wpcmb export --only=post_types,taxonomies --file=types.json
+	 *     wp wpcmb export --only=post_types,taxonomies > types.json
 	 *     wp wpcmb export group_abc123 --only=field_groups
 	 *
 	 * @param array<int, string>    $args       Field group keys.
@@ -266,22 +266,9 @@ final class FieldCommand {
 			\WP_CLI::error( 'Nothing matched.' );
 		}
 
-		$json = (string) wp_json_encode( $payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-		$file = (string) ( $assoc_args['file'] ?? '' );
-
-		if ( '' === $file ) {
-			\WP_CLI::line( $json );
-
-			return;
-		}
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- A path the operator gave us, on their own machine.
-		if ( false === file_put_contents( $file, $json ) ) {
-			\WP_CLI::error( sprintf( 'Could not write to %s.', $file ) );
-		}
-
-		\WP_CLI::success( sprintf( 'Exported %s to %s.', self::tally( $counts ), $file ) );
+		\WP_CLI::line( (string) wp_json_encode( $payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
 	}
+
 	/**
 	 * Import a JSON export.
 	 *

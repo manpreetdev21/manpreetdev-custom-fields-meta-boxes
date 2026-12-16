@@ -10,7 +10,6 @@ declare( strict_types=1 );
 namespace WPCMB\Admin;
 
 use WPCMB\Abstracts\Module;
-use WPCMB\Fields\Conditional;
 use WPCMB\Fields\Context;
 use WPCMB\Fields\FieldGroup;
 use WPCMB\Fields\ObjectRef;
@@ -18,7 +17,7 @@ use WPCMB\Fields\Permissions;
 use WPCMB\Fields\Renderer;
 use WPCMB\Fields\Repository;
 use WPCMB\Fields\Resolver;
-use WPCMB\Fields\Validator;
+use WPCMB\Fields\Submitted;
 use WPCMB\Fields\Values;
 use WPCMB\PostTypes\CustomOptionsPages;
 
@@ -363,17 +362,6 @@ final class OptionsPages extends Module {
 			wp_die( esc_html__( 'You do not have permission to edit these options.', 'manpreetdev-custom-fields-meta-boxes' ) );
 		}
 
-		// phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Cleaned on receipt by wpcmb_clean_input() (includes/API/functions.php), then each value is sanitized by its own field type before any hook sees it or it is stored. A text sanitizer cannot be used here: rich text, HTML and code fields hold markup on purpose.
-		$submitted = isset( $_POST[ Renderer::INPUT_PREFIX ] ) && is_array( $_POST[ Renderer::INPUT_PREFIX ] )
-			? wpcmb_clean_input( wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) )
-			: array();
-		// phpcs:enable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-
-		$renderer = $this->container->get( Renderer::class );
-		$values   = $this->container->get( Values::class );
-		$fields   = array();
-		$present  = array();
-
 		/*
 		 * Every field on the page is written, including the ones the request
 		 * left out. This is the opposite of the meta box save path, which
@@ -381,32 +369,24 @@ final class OptionsPages extends Module {
 		 * never showed — but this form always carries every field, so absent
 		 * means emptied. Without it a checkbox could be ticked and never
 		 * unticked again.
+		 *
+		 * A field hidden by conditional logic is the exception: it was not on
+		 * the form, so it keeps what it had.
 		 */
-		foreach ( $this->container->get( Resolver::class )->fields( new Context( $ref ) ) as $name => $field ) {
-			if ( ! $renderer->stores_value( $field ) ) {
-				continue;
-			}
+		$submitted = Submitted::sanitize(
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized by this call: each value by its own field type, and nothing else is returned. One text sanitizer cannot be used: rich text, HTML and code fields hold markup on purpose.
+			isset( $_POST[ Renderer::INPUT_PREFIX ] ) ? wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) : array(),
+			$this->container->get( Resolver::class )->fields( new Context( $ref ) ),
+			$this->container,
+			true
+		);
 
-			$fields[ $name ]  = $field;
-			$present[ $name ] = $submitted[ $name ] ?? null;
-		}
+		$values = $this->container->get( Values::class );
+		$clean  = $submitted->values;
+		$errors = $submitted->errors;
 
-		/*
-		 * A field hidden by conditional logic was not on the form, so a value
-		 * posted for it was added to the request. The same guard the edit
-		 * screen and the front-end form apply; this page needs it for the same
-		 * reason, and a dropped field keeps what it had rather than being
-		 * emptied by a submission that never showed it.
-		 */
-		$present = Conditional::visible_values( $fields, $present );
-
-		$errors = $this->container->get( Validator::class )->validate( $fields, $present );
-		$clean  = array();
-
-		foreach ( $present as $name => $value ) {
-			$clean[ $name ] = $renderer->sanitize( $value, $fields[ $name ] );
-
-			$values->update( $name, $clean[ $name ], $ref );
+		foreach ( $clean as $name => $value ) {
+			$values->update( $name, $value, $ref );
 		}
 
 		/**

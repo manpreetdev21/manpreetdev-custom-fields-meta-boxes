@@ -1808,6 +1808,253 @@ wpcmb_group(
 );
 
 wpcmb_group(
+	'values over REST are public only where the object is',
+	static function (): void {
+		$suffix = strtolower( wp_generate_password( 5, false, false ) );
+		$type   = 'itr_' . $suffix;
+		$any    = static fn( string $value ): array => array( array( array( 'param' => 'post_type', 'operator' => '==', 'value' => $value ) ) );
+
+		register_post_type( $type, array( 'public' => false, 'label' => 'Internal' ) );
+
+		wpcmb_group_fixture(
+			array(
+				'title'    => 'Integration read',
+				'fields'   => array( array( 'name' => 'itr_open', 'label' => 'Open', 'type' => 'text' ) ),
+				'location' => array_merge( $any( 'page' ), $any( $type ) ),
+			)
+		);
+		wpcmb_group_fixture(
+			array(
+				'title'    => 'Integration read, out of REST',
+				'fields'   => array( array( 'name' => 'itr_internal', 'label' => 'Internal', 'type' => 'text' ) ),
+				'location' => $any( 'page' ),
+				'settings' => array( 'show_in_rest' => '0' ),
+			)
+		);
+
+		$open      = wpcmb_post_fixture();
+		$protected = wpcmb_post_fixture();
+		$internal  = wpcmb_post_fixture( $type );
+
+		wp_update_post( array( 'ID' => $protected, 'post_password' => 'secret' ) );
+
+		foreach ( array( $open, $protected, $internal ) as $id ) {
+			update_post_meta( $id, 'itr_open', 'value' );
+			update_post_meta( $id, 'itr_internal', 'kept in' );
+		}
+
+		$comment_on = static function ( int $post ): int {
+			$id = (int) wp_insert_comment( array( 'comment_post_ID' => $post, 'comment_content' => 'Hi', 'comment_approved' => 1 ) );
+
+			$GLOBALS['wpcmb_itest_comments'][] = $id;
+
+			return $id;
+		};
+
+		$read = static fn( string $object ) => rest_get_server()->dispatch( new WP_REST_Request( 'GET', '/wpcmb/v1/values/' . $object ) );
+
+		$on_open      = $comment_on( $open );
+		$on_protected = $comment_on( $protected );
+
+		wp_set_current_user( 0 );
+
+		$public = $read( 'post/' . $open );
+
+		wpcmb_is( 200 === $public->get_status() && 'value' === ( $public->get_data()['values']['itr_open'] ?? '' ), 'a visitor reads a published page' );
+		wpcmb_is( ! array_key_exists( 'itr_internal', $public->get_data()['values'] ?? array() ), 'but not a field whose group is kept out of the REST API' );
+		wpcmb_is( 401 === $read( 'post/' . $protected )->get_status(), 'nor a page that asks for a password' );
+		wpcmb_is( 401 === $read( 'post/' . $internal )->get_status(), 'nor a published post of a type the site does not show' );
+		wpcmb_is( 200 === $read( 'comment/' . $on_open )->get_status(), 'a comment on a public page is public' );
+		wpcmb_is( 401 === $read( 'comment/' . $on_protected )->get_status(), 'and one on a protected page is not' );
+
+		/* A template rendering that very post already shows it to everybody. */
+		$ref = new WPCMB\Fields\ObjectRef( WPCMB\Fields\ObjectRef::POST, $internal );
+
+		wpcmb_is( ! WPCMB\Fields\Permissions::can_read( $ref, true ), 'naming an internal post from another page prints nothing' );
+
+		$was             = $GLOBALS['post'] ?? null;
+		$GLOBALS['post'] = get_post( $internal );
+
+		wpcmb_is( WPCMB\Fields\Permissions::can_read( $ref, true ), 'while a template looping over those posts still can' );
+		wpcmb_is( ! WPCMB\Fields\Permissions::can_read( $ref ), 'and REST is not given that exception' );
+
+		$GLOBALS['post'] = get_post( $protected );
+
+		wpcmb_is( ! WPCMB\Fields\Permissions::can_read( new WPCMB\Fields\ObjectRef( WPCMB\Fields\ObjectRef::POST, $protected ), true ), 'nor does a template get past a password' );
+
+		$GLOBALS['post'] = $was;
+
+		wp_set_current_user( 1 );
+
+		wpcmb_is( 200 === $read( 'post/' . $protected )->get_status() && 200 === $read( 'post/' . $internal )->get_status(), 'somebody who may edit them reads both' );
+
+		foreach ( $GLOBALS['wpcmb_itest_comments'] as $id ) {
+			wp_delete_comment( $id, true );
+		}
+
+		unregister_post_type( $type );
+	}
+);
+
+wpcmb_group(
+	'a registered field type and an early save filter never see the raw request',
+	static function (): void {
+		$suffix = strtolower( wp_generate_password( 5, false, false ) );
+		$spy    = new class() extends WPCMB\Abstracts\FieldType {
+			/**
+			 * What validate() was given.
+			 *
+			 * @var array<int, mixed>
+			 */
+			public array $seen = array();
+
+			public function types(): array {
+				return array( 'itest_spy' => 'Spy' );
+			}
+
+			public function group_label(): string {
+				return 'Test';
+			}
+
+			public function render( array $field, mixed $value, string $input_name, string $input_id ): void {}
+
+			public function validate( mixed $value, array $field ): string {
+				$this->seen[] = $value;
+
+				return '';
+			}
+		};
+
+		$container = wpcmb()->container();
+
+		$container->get( WPCMB\Fields\Registry::class )->register( $spy );
+
+		$name  = 'its_' . $suffix;
+		$mail  = 'itm_' . $suffix;
+		$page  = wpcmb_post_fixture();
+		$item  = wpcmb_post_fixture( 'nav_menu_item' );
+		$place = static fn( string $param, string $value ): array => array( array( 'param' => $param, 'operator' => '==', 'value' => $value ) );
+
+		wpcmb_group_fixture(
+			array(
+				'title'    => 'Integration spy',
+				'fields'   => array(
+					array( 'name' => $name, 'label' => 'Spy', 'type' => 'itest_spy' ),
+					array( 'name' => $mail, 'label' => 'Mail', 'type' => 'email' ),
+				),
+				'location' => array( $place( 'post_type', 'page' ), $place( 'nav_menu_item', 'all' ) ),
+			)
+		);
+
+		$dirty = '<script>alert(1)</script>Hello';
+		$saved = array();
+		$early = static function ( $value, $field ) use ( &$saved, $name ) {
+			if ( $name === $field ) {
+				$saved[] = $value;
+			}
+
+			return $value;
+		};
+
+		add_filter( 'wpcmb/value/save', $early, 1, 2 );
+
+		$errors = array();
+		$report = static function ( $ref, $clean, $found ) use ( &$errors ) {
+			$errors = $found;
+		};
+
+		add_action( 'wpcmb/values/saved', $report, 10, 3 );
+
+		/* An edit screen. */
+		$_POST = array(
+			'wpcmb_values_nonce' => wp_create_nonce( 'wpcmb_save_values' ),
+			'wpcmb_values'       => wp_slash( array( $name => $dirty, $mail => 'not-an-email', 'undeclared' => 'x' ) ),
+		);
+
+		wp_update_post( array( 'ID' => $page, 'post_content' => 'Changed' ) );
+
+		wpcmb_is( array() !== $spy->seen && array( 'Hello' ) === array_values( array_unique( $spy->seen ) ), 'the type\'s own rule is given the sanitized value, got: ' . wp_json_encode( $spy->seen ) );
+		wpcmb_is( array() !== $saved && array( 'Hello' ) === array_values( array_unique( $saved ) ), 'and so is a save filter that runs first, got: ' . wp_json_encode( $saved ) );
+		wpcmb_is( 'Hello' === get_post_meta( $page, $name, true ), 'which is what is stored' );
+
+		remove_action( 'wpcmb/values/saved', $report, 10 );
+
+		wpcmb_is( isset( $errors[ $mail ] ) && ! isset( $errors[ $name ] ), 'a malformed email is still reported, though its sanitized value is empty' );
+
+		/* A menu item, where nothing sanitized before the filter at all. */
+		$saved = array();
+		$_POST = array(
+			'wpcmb_nav_menu_nonce' => wp_create_nonce( 'wpcmb_save_nav_menu' ),
+			'wpcmb_values'         => wp_slash( array( $item => array( $name => $dirty ) ) ),
+		);
+
+		$container->get( WPCMB\Admin\NavMenuFields::class )->save( 0, $item );
+
+		wpcmb_is( array( 'Hello' ) === $saved && 'Hello' === get_post_meta( $item, $name, true ), 'a menu item\'s value is sanitized before any filter, got: ' . wp_json_encode( $saved ) );
+
+		/* Code writing a value directly goes through the same door. */
+		$saved = array();
+
+		wpcmb_update_field( $name, $dirty . ' again', $page );
+
+		wpcmb_is( array( 'Hello again' ) === $saved, 'as is one written by code, got: ' . wp_json_encode( $saved ) );
+
+		remove_filter( 'wpcmb/value/save', $early, 1 );
+
+		$_POST = array();
+
+		/* What the form leaves out is kept or emptied, depending on the form. */
+		$fields = array(
+			'a' => array( 'key' => 'field_ita', 'name' => 'a', 'label' => 'A', 'type' => 'text', 'required' => true, 'settings' => array() ),
+			'b' => array( 'key' => 'field_itb', 'name' => 'b', 'label' => 'B', 'type' => 'text', 'settings' => array() ),
+		);
+
+		$partial  = WPCMB\Fields\Submitted::sanitize( array( 'b' => 'x', 'c' => 'y' ), $fields, $container );
+		$complete = WPCMB\Fields\Submitted::sanitize( array( 'b' => 'x' ), $fields, $container, true );
+
+		wpcmb_is( array( 'b' => 'x' ) === $partial->values && array() === $partial->errors, 'a partial form returns only what it carried' );
+		wpcmb_is( isset( $complete->errors['a'] ) && array_key_exists( 'a', $complete->values ), 'a complete one treats a missing field as left empty' );
+		wpcmb_is( array() === WPCMB\Fields\Submitted::sanitize( 'not a list', $fields, $container )->values, 'and anything that is not a list of values is nothing' );
+	}
+);
+
+wpcmb_group(
+	'a field group saved from the editor has its JSON sanitized as it is decoded',
+	static function (): void {
+		$id = (int) wp_insert_post( array( 'post_type' => 'wpcmb_field_group', 'post_status' => 'publish', 'post_title' => 'Integration editor save' ) );
+
+		$GLOBALS['wpcmb_created'][] = array( 'type' => 'post', 'id' => $id );
+
+		$post = static function ( string $fields, string $location ) use ( $id ) {
+			$_POST = array(
+				'wpcmb_nonce'         => wp_create_nonce( 'wpcmb_save_field_group' ),
+				'wpcmb'               => array( 'key' => 'group_itest_editor_' . $id ),
+				'wpcmb_fields_json'   => wp_slash( $fields ),
+				'wpcmb_location_json' => wp_slash( $location ),
+			);
+
+			wpcmb()->container()->get( WPCMB\Admin\FieldGroupEditor::class )->save( $id, get_post( $id ) );
+
+			$_POST = array();
+
+			return wpcmb()->container()->get( WPCMB\Fields\Repository::class )->get( $id );
+		};
+
+		$group = $post(
+			(string) wp_json_encode( array( array( 'key' => 'field_ited', 'name' => 'ited', 'label' => 'A "quoted" \\ <script>x</script>label', 'type' => 'text' ) ) ),
+			(string) wp_json_encode( array( array( array( 'param' => 'post_type', 'operator' => '==', 'value' => 'page' ) ) ) )
+		);
+
+		wpcmb_is( 'field_ited' === $group->fields[0]['key'] && 'A "quoted" \\ label' === $group->fields[0]['label'], 'a field keeps its key, quotes and backslashes, and loses markup, got: ' . wp_json_encode( $group->fields[0]['label'] ?? null ) );
+		wpcmb_is( 'page' === ( $group->location[0][0]['value'] ?? '' ), 'and its location rule is kept' );
+
+		$group = $post( '{broken', '"text"' );
+
+		wpcmb_is( array() === $group->fields && array() === $group->location, 'anything that is not a JSON list is no fields and no rules' );
+	}
+);
+
+wpcmb_group(
 	'a post type and a taxonomy join up from either side',
 	static function (): void {
 		$types = wpcmb()->container()->get( WPCMB\PostTypes\CustomPostTypes::class );

@@ -74,7 +74,7 @@ final class Shortcodes extends Module {
 
 		$ref = ObjectRef::from( '' !== $atts['object'] ? $atts['object'] : null );
 
-		if ( ! Permissions::can_read( $ref ) ) {
+		if ( ! Permissions::can_read( $ref, true ) ) {
 			return esc_html( $atts['fallback'] );
 		}
 

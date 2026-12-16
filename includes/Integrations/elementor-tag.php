@@ -98,7 +98,7 @@ class ElementorTag extends \Elementor\Core\DynamicTags\Tag {
 
 		$ref = ObjectRef::from( null );
 
-		if ( ! Permissions::can_read( $ref ) ) {
+		if ( ! Permissions::can_read( $ref, true ) ) {
 			return;
 		}
 

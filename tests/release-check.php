@@ -399,6 +399,29 @@ foreach ( $wpcmb_shipped as $wpcmb_path ) {
 wpcmb_rule( 'every shipped PHP file parses and refuses direct access', $wpcmb_guards );
 
 /*
+ * The only code that writes a file is the one that writes to uploads.
+ *
+ * Reported by a plugin reviewer: an export command wrote to whatever path it
+ * was given. An in-memory php:// stream is not a file, and is the one
+ * exception.
+ */
+$wpcmb_writers = array();
+
+foreach ( $wpcmb_shipped as $wpcmb_path ) {
+	if ( ! str_ends_with( (string) $wpcmb_path, '.php' ) || 'LocalJson.php' === basename( (string) $wpcmb_path ) ) {
+		continue;
+	}
+
+	foreach ( (array) file( (string) $wpcmb_path ) as $wpcmb_number => $wpcmb_line ) {
+		if ( 1 === preg_match( '/\b(file_put_contents|fopen|put_contents|move_uploaded_file|wp_mkdir_p|mkdir|rename|copy)\s*\(/', (string) $wpcmb_line ) && ! str_contains( (string) $wpcmb_line, "'php://" ) ) {
+			$wpcmb_writers[] = sprintf( '%s:%d', basename( (string) $wpcmb_path ), $wpcmb_number + 1 );
+		}
+	}
+}
+
+wpcmb_rule( 'nothing but local JSON writes a file, and that only to uploads', $wpcmb_writers );
+
+/*
  * Rule 8: nothing in the package that should not ship.
  *
  * A zip carrying a dev folder is not rejected for it, but it is dead weight on

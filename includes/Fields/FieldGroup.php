@@ -435,7 +435,7 @@ final class FieldGroup {
 	 *
 	 * @return array<int, array<int, array{param: string, operator: string, value: string}>>
 	 */
-	private static function sanitize_location( $raw ): array {
+	public static function sanitize_location( $raw ): array {
 		if ( ! is_array( $raw ) ) {
 			return array();
 		}

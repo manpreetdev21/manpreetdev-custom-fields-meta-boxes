@@ -28,15 +28,17 @@ final class Permissions {
 	/**
 	 * Whether the current user may read an object's values.
 	 *
-	 * @param ObjectRef $ref Object reference.
+	 * @param ObjectRef $ref       Object reference.
+	 * @param bool      $rendering Whether a template is printing the value. The post being rendered may then belong to a
+	 *                             post type with no pages of its own: the template already shows that post to everyone.
 	 */
-	public static function can_read( ObjectRef $ref ): bool {
+	public static function can_read( ObjectRef $ref, bool $rendering = false ): bool {
 		if ( ! $ref->is_valid() ) {
 			return false;
 		}
 
 		$allowed = match ( $ref->type ) {
-			ObjectRef::POST    => self::can_read_post( (int) $ref->id ),
+			ObjectRef::POST    => self::can_read_post( (int) $ref->id, $rendering && get_the_ID() === (int) $ref->id ),
 			ObjectRef::TERM    => self::can_read_term( (int) $ref->id ),
 			ObjectRef::USER    => current_user_can( 'list_users' ) || get_current_user_id() === (int) $ref->id,
 			ObjectRef::COMMENT => self::can_read_comment( (int) $ref->id ),
@@ -89,23 +91,27 @@ final class Permissions {
 	/**
 	 * Whether a post's values are readable.
 	 *
-	 * A published post is public, so its values are too. Anything else needs
-	 * the capability to read that specific post.
+	 * A published post is public, so its values are too, unless visitors
+	 * cannot see the post itself: it asks for a password they have not given,
+	 * or its post type is not viewable on the site. Being published says
+	 * nothing about either, and then the values are only for whoever may edit
+	 * the post. Any other status needs the capability to read that post.
 	 *
-	 * @param int $post_id Post id.
+	 * @param int  $post_id   Post id.
+	 * @param bool $on_screen Whether a template is rendering this very post.
 	 */
-	private static function can_read_post( int $post_id ): bool {
+	private static function can_read_post( int $post_id, bool $on_screen = false ): bool {
 		$post = get_post( $post_id );
 
 		if ( ! $post instanceof \WP_Post ) {
 			return false;
 		}
 
-		if ( 'publish' === $post->post_status ) {
-			return true;
+		if ( post_password_required( $post ) || ( ! $on_screen && ! is_post_type_viewable( $post->post_type ) ) ) {
+			return current_user_can( 'edit_post', $post_id );
 		}
 
-		return current_user_can( 'read_post', $post_id );
+		return 'publish' === $post->post_status || current_user_can( 'read_post', $post_id );
 	}
 
 	/**
@@ -146,6 +152,8 @@ final class Permissions {
 	/**
 	 * Whether a comment's values are readable.
 	 *
+	 * An approved comment is as public as the post it is on, and no more.
+	 *
 	 * @param int $comment_id Comment id.
 	 */
 	private static function can_read_comment( int $comment_id ): bool {
@@ -155,6 +163,7 @@ final class Permissions {
 			return false;
 		}
 
-		return '1' === $comment->comment_approved || current_user_can( 'moderate_comments' );
+		return current_user_can( 'moderate_comments' )
+			|| ( '1' === $comment->comment_approved && self::can_read_post( (int) $comment->comment_post_ID ) );
 	}
 }

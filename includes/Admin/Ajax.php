@@ -20,7 +20,7 @@ use WPCMB\Fields\Registry;
 use WPCMB\Fields\Renderer;
 use WPCMB\Fields\Repository;
 use WPCMB\Fields\Resolver;
-use WPCMB\Fields\Validator;
+use WPCMB\Fields\Submitted;
 use WPCMB\Frontend\Form;
 use WPCMB\PostTypes\FieldGroupPostType;
 use WPCMB\FieldTypes\Flexible;
@@ -126,26 +126,23 @@ final class Ajax extends Module {
 			wp_send_json_error( array( 'message' => __( 'You are not allowed to edit blocks.', 'manpreetdev-custom-fields-meta-boxes' ) ), 403 );
 		}
 
-		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Verified above.
-		$key    = isset( $_POST['group'] ) ? sanitize_key( wp_unslash( $_POST['group'] ) ) : '';
-		$values = isset( $_POST['values'] ) ? json_decode( (string) wp_unslash( $_POST['values'] ), true, 32 ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A JSON document: decoded, cleaned by wpcmb_clean_input() (includes/API/functions.php), then sanitized value by value. Text-sanitizing the raw JSON would corrupt it.
-		// phpcs:enable WordPress.Security.NonceVerification.Missing
-
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified above.
+		$key   = isset( $_POST['group'] ) ? sanitize_key( wp_unslash( $_POST['group'] ) ) : '';
 		$group = $this->container->get( Repository::class )->get( $key );
 
 		if ( ! $group instanceof FieldGroup ) {
 			wp_send_json_error( array( 'message' => __( 'That block no longer exists.', 'manpreetdev-custom-fields-meta-boxes' ) ), 404 );
 		}
 
-		$values = $this->sanitize_for( $group, is_array( $values ) ? (array) wpcmb_clean_input( $values ) : array() );
+		// Decoded and sanitized in one step: each value by its own field type.
+		$values = $this->sanitize_for(
+			$group,
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce verified above. Sanitized by sanitize_for() as it is decoded; text-sanitizing the JSON itself would corrupt it.
+			isset( $_POST['values'] ) ? json_decode( (string) wp_unslash( $_POST['values'] ), true, 32 ) : array()
+		);
 
 		wp_send_json_success(
-			array(
-				'html' => $this->container->get( BlockRegistry::class )->render_form(
-					$group,
-					is_array( $values ) ? $values : array()
-				),
-			)
+			array( 'html' => $this->container->get( BlockRegistry::class )->render_form( $group, $values ) )
 		);
 	}
 
@@ -155,24 +152,60 @@ final class Ajax extends Module {
 	 * Only fields the group declares are kept, so nothing else the request
 	 * carried reaches the renderer.
 	 *
-	 * @param FieldGroup           $group  Field group.
-	 * @param array<string, mixed> $values Decoded values.
+	 * @param FieldGroup $group Field group.
+	 * @param mixed      $raw   Decoded values.
 	 *
 	 * @return array<string, mixed>
 	 */
-	private function sanitize_for( FieldGroup $group, array $values ): array {
+	private function sanitize_for( FieldGroup $group, mixed $raw ): array {
 		$renderer = $this->container->get( Renderer::class );
+		$raw      = wpcmb_clean_input( $raw );
+		$raw      = is_array( $raw ) ? $raw : array();
 		$clean    = array();
 
 		foreach ( $group->fields as $field ) {
 			$name = is_array( $field ) ? (string) ( $field['name'] ?? '' ) : '';
 
-			if ( '' !== $name && array_key_exists( $name, $values ) && $renderer->stores_value( $field ) ) {
-				$clean[ $name ] = $renderer->sanitize( $values[ $name ], $field );
+			if ( '' !== $name && array_key_exists( $name, $raw ) && $renderer->stores_value( $field ) ) {
+				$clean[ $name ] = $renderer->sanitize( $raw[ $name ], $field );
 			}
 		}
 
 		return $clean;
+	}
+
+	/**
+	 * A repeater's rows as text cells, each through its column's sanitizer.
+	 *
+	 * The export says what saving these rows would keep, not what was in the
+	 * request.
+	 *
+	 * @param mixed                               $raw     Decoded rows.
+	 * @param array<string, array<string, mixed>> $columns Sub field definitions, keyed by name.
+	 *
+	 * @return array<int, array<int, string>>
+	 */
+	private function sanitize_rows( mixed $raw, array $columns ): array {
+		$renderer = $this->container->get( Renderer::class );
+		$raw      = wpcmb_clean_input( $raw );
+		$rows     = array();
+
+		foreach ( is_array( $raw ) ? $raw : array() as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+
+			$cells = array();
+
+			foreach ( $columns as $name => $field ) {
+				$cell    = $renderer->sanitize( $row[ $name ] ?? '', $field );
+				$cells[] = is_scalar( $cell ) ? (string) $cell : '';
+			}
+
+			$rows[] = $cells;
+		}
+
+		return $rows;
 	}
 
 	/**
@@ -250,38 +283,21 @@ final class Ajax extends Module {
 		}
 
 		$columns = array();
-		$subs    = array();
 
 		foreach ( $handler->sub_fields( $definition ) as $sub ) {
 			if ( is_array( $sub ) && ! empty( $sub['name'] ) && $this->is_flat( (string) ( $sub['type'] ?? '' ) ) ) {
-				$columns[]                     = (string) $sub['name'];
-				$subs[ (string) $sub['name'] ] = $sub;
+				$columns[ (string) $sub['name'] ] = $sub;
 			}
 		}
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Verified in verified_field(). A JSON document: decoded, cleaned by wpcmb_clean_input() (includes/API/functions.php), then sanitized value by value. Text-sanitizing the raw JSON would corrupt it.
-		$rows     = isset( $_POST['rows'] ) ? json_decode( (string) wp_unslash( $_POST['rows'] ), true, 32 ) : array();
-		$rows     = is_array( $rows ) ? (array) wpcmb_clean_input( $rows ) : array();
-		$renderer = $this->container->get( Renderer::class );
+		// Decoded and sanitized in one step: each cell by its column's field type.
+		$rows = $this->sanitize_rows(
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Verified in verified_field(). Sanitized by sanitize_rows() as it is decoded; text-sanitizing the JSON itself would corrupt it.
+			isset( $_POST['rows'] ) ? json_decode( (string) wp_unslash( $_POST['rows'] ), true, 32 ) : array(),
+			$columns
+		);
 
-		$lines = array( Csv::line( $columns ) );
-
-		foreach ( $rows as $row ) {
-			if ( ! is_array( $row ) ) {
-				continue;
-			}
-
-			$cells = array();
-
-			foreach ( $columns as $column ) {
-				// The cell as its column's field would store it: the export says
-				// what saving these rows would keep, not what was in the request.
-				$cell    = $renderer->sanitize( $row[ $column ] ?? '', $subs[ $column ] );
-				$cells[] = is_scalar( $cell ) ? (string) $cell : '';
-			}
-
-			$lines[] = Csv::line( $cells );
-		}
+		$lines = array_map( array( Csv::class, 'line' ), array_merge( array( array_map( 'strval', array_keys( $columns ) ) ), $rows ) );
 
 		wp_send_json_success(
 			array(
@@ -433,35 +449,21 @@ final class Ajax extends Module {
 			wp_send_json_error( array( 'message' => __( 'You are not allowed to edit this.', 'manpreetdev-custom-fields-meta-boxes' ) ), 403 );
 		}
 
-		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Verified above. Cleaned on receipt by wpcmb_clean_input() (includes/API/functions.php), then each value is sanitized by its own field type before any hook sees it or it is stored. A text sanitizer cannot be used here: rich text, HTML and code fields hold markup on purpose.
-		$submitted = isset( $_POST[ Renderer::INPUT_PREFIX ] ) && is_array( $_POST[ Renderer::INPUT_PREFIX ] )
-			? wpcmb_clean_input( wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) )
-			: array();
-		// phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-
-		$renderer = $this->container->get( Renderer::class );
-		$fields   = array();
-
-		foreach ( $this->container->get( Resolver::class )->fields( new Context( $ref ) ) as $name => $field ) {
-			if ( $renderer->stores_value( $field ) ) {
-				$fields[ $name ] = $field;
-			}
-		}
-
 		/*
 		 * Every resolved field is validated, including ones the request left
 		 * out. That is the opposite of the save path, which skips absent
 		 * fields so a partial submission cannot wipe what it never showed —
 		 * here an absent required field is exactly the thing being looked for.
 		 */
-		$values = array();
-
-		foreach ( array_keys( $fields ) as $name ) {
-			$values[ $name ] = $submitted[ $name ] ?? null;
-		}
-
-		$errors = $this->container->get( Validator::class )->validate( $fields, $values );
-		$keys   = array();
+		$fields = $this->container->get( Resolver::class )->fields( new Context( $ref ) );
+		$errors = Submitted::sanitize(
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce verified above. Sanitized by this call: each value by its own field type, and nothing else is returned. One text sanitizer cannot be used: rich text, HTML and code fields hold markup on purpose.
+			isset( $_POST[ Renderer::INPUT_PREFIX ] ) ? wp_unslash( $_POST[ Renderer::INPUT_PREFIX ] ) : array(),
+			$fields,
+			$this->container,
+			true
+		)->errors;
+		$keys = array();
 
 		foreach ( $errors as $name => $message ) {
 			$keys[ $name ] = (string) ( $fields[ $name ]['key'] ?? '' );

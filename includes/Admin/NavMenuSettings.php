@@ -14,6 +14,7 @@ use WPCMB\Fields\Context;
 use WPCMB\Fields\ObjectRef;
 use WPCMB\Fields\Renderer;
 use WPCMB\Fields\Resolver;
+use WPCMB\Fields\Submitted;
 use WPCMB\Fields\Values;
 
 defined( 'ABSPATH' ) || exit;
@@ -196,29 +197,24 @@ JS;
 			return;
 		}
 
-		$submitted = array();
-
-		if ( isset( $_POST[ self::INPUT_PREFIX ] ) && is_array( $_POST[ self::INPUT_PREFIX ] ) ) {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Cleaned on receipt by wpcmb_clean_input() (includes/API/functions.php), then each value is sanitized by its own field type before any hook sees it or it is stored. A text sanitizer cannot be used here: rich text, HTML and code fields hold markup on purpose.
-			$submitted = wpcmb_clean_input( wp_unslash( $_POST[ self::INPUT_PREFIX ] ) );
+		if ( ! isset( $_POST[ self::INPUT_PREFIX ] ) || ! is_array( $_POST[ self::INPUT_PREFIX ] ) ) {
+			return;
 		}
 
-		$ref      = new ObjectRef( ObjectRef::TERM, $menu_id );
-		$renderer = $this->container->get( Renderer::class );
-		$values   = $this->container->get( Values::class );
-
+		$ref    = new ObjectRef( ObjectRef::TERM, $menu_id );
+		$values = $this->container->get( Values::class );
 		$fields = $this->container->get( Resolver::class )->fields(
 			new Context( $ref, array( 'taxonomy' => 'nav_menu' ) )
 		);
 
-		foreach ( $fields as $name => $field ) {
-			// A field absent from the submission was not on the form; writing
-			// an empty value would wipe what the person never saw.
-			if ( ! $renderer->stores_value( $field ) || ! array_key_exists( $name, $submitted ) ) {
-				continue;
-			}
+		// A field absent from the submission was not on the form, and is left
+		// out of what comes back: writing an empty value for it would wipe
+		// what the person never saw.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized by this call: each value by its own field type, and nothing else is returned. One text sanitizer cannot be used: rich text, HTML and code fields hold markup on purpose.
+		$submitted = Submitted::sanitize( wp_unslash( $_POST[ self::INPUT_PREFIX ] ), $fields, $this->container );
 
-			$values->update( $name, $submitted[ $name ], $ref );
+		foreach ( $submitted->values as $name => $value ) {
+			$values->update( $name, $value, $ref );
 		}
 	}
 }

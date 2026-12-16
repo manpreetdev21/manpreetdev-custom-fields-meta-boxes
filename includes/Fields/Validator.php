@@ -419,17 +419,15 @@ final class Validator {
 		if ( null !== $types ) {
 			$handler = $types->get( $type );
 
-			// The type's own rule reads what was typed, because that is what
-			// it judges: a malformed address is reported rather than quietly
-			// becoming the empty string its sanitizer would turn it into.
+			// Everything from here on can be somebody else's code — a
+			// registered field type's rule, then the hooks — so it is given
+			// the value as the field would store it, never the request. Only
+			// the built-in rules above read what was typed.
+			$value = $handler->sanitize( $value, $field );
+
 			if ( '' === $error ) {
 				$error = $handler->validate( $value, $field );
 			}
-
-			// Every hook below is given the value as the field would store it,
-			// never the request. Code that extends validation is not shown
-			// anything a sanitizer has not been through.
-			$value = $handler->sanitize( $value, $field );
 		}
 
 		/**
